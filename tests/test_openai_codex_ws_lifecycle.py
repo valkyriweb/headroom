@@ -296,6 +296,7 @@ def _first_frame() -> str:
     [
         ({"originator": "Codex Desktop"}, True),
         ({"user-agent": "codex-tui/1.0"}, True),
+        ({"user-agent": "CorporateProxy/1.0 Codex Desktop/1.0"}, True),
         ({"x-client": "codex"}, True),
         ({"user-agent": "OpenAI/Python"}, False),
     ],

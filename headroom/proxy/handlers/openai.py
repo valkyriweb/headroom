@@ -316,9 +316,9 @@ def _preserve_codex_tool_schemas(
         return client == "codex"
     originator = headers.get("originator", "").strip().lower()
     user_agent = headers.get("user-agent", "").lower()
-    return originator.startswith("codex") or user_agent.startswith(
-        ("codex_exec/", "codex-tui/", "codex desktop/", "codex_vscode/")
-    )
+    # As in classify_client, a corporate wrapper can prepend its own user agent.
+    markers = ("codex_exec/", "codex-tui/", "codex desktop/", "codex_vscode/")
+    return originator.startswith("codex") or any(marker in user_agent for marker in markers)
 
 
 def _compact_openai_responses_tools(
