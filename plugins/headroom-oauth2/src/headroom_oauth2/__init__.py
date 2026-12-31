@@ -116,7 +116,8 @@ def install(app: Any, config: Any) -> None:
             os.environ.update(_before)
             litellm.headers = {**(getattr(litellm, "headers", None) or {}), **static}
             log.info("headroom-oauth2: static upstream headers: %s", list(static))
-        except (ImportError, AttributeError, TypeError) as e:  # pragma: no cover
+        except Exception as e:  # noqa: BLE001
+            # Optional LiteLLM setup must not prevent bearer middleware registration.
             log.warning("headroom-oauth2: could not set litellm.headers: %s", e)
     # The litellm backend auths bedrock/vertex/sagemaker from env and ignores a forwarded
     # bearer, so this extension is a no-op there -- warn loudly rather than silently do nothing.
