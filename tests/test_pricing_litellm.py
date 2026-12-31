@@ -91,6 +91,18 @@ def test_litellm_model_pricing_uses_aliases_and_zero_cost_defaults(monkeypatch) 
     assert litellm_pricing.estimate_cost("claude-3-5-sonnet-20241022", input_tokens=1) == 0
 
 
+def test_retired_sonnet_pricing_matches_budget_model(monkeypatch) -> None:
+    current = "claude-sonnet-4-5-20250929"
+    costs = {current: {"input_cost_per_token": 0.000003, "output_cost_per_token": 0.000015}}
+    monkeypatch.setattr(litellm_pricing, "LITELLM_AVAILABLE", True)
+    monkeypatch.setattr(litellm_pricing, "litellm", SimpleNamespace(model_cost=costs))
+    monkeypatch.setattr(litellm_pricing, "_resolved_model_cache", {})
+
+    for model in ("claude-3-5-sonnet-20241022", "claude-sonnet-4-20250514"):
+        assert litellm_pricing.resolve_litellm_model(model) == current
+        assert litellm_pricing.estimate_cost(model, input_tokens=500_000) == 1.5
+
+
 def test_litellm_model_pricing_returns_none_for_unknown_models(monkeypatch) -> None:
     monkeypatch.setattr(litellm_pricing, "LITELLM_AVAILABLE", True)
     monkeypatch.setattr(litellm_pricing, "litellm", SimpleNamespace(model_cost={}))

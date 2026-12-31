@@ -31,6 +31,11 @@ def mock_agno_model():
     """Create a mock Agno model (OpenAIChat-like)."""
     from agno.models.response import ModelResponse
 
+    try:
+        from agno.metrics import MessageMetrics as Metrics
+    except ImportError:  # Agno 2.x
+        from agno.models.metrics import Metrics
+
     mock = MagicMock()
     mock.__class__.__name__ = "OpenAIChat"
     mock.__class__.__module__ = "agno.models.openai"
@@ -50,8 +55,6 @@ def mock_agno_model():
 
     # Mock invoke method (returns ModelResponse for Agno's response() loop)
     def mock_invoke(messages, **kwargs):
-        from agno.models.metrics import Metrics
-
         # Create a proper ModelResponse that Agno's response() can process
         return ModelResponse(
             role="assistant",
@@ -73,8 +76,6 @@ def mock_agno_model():
 
     # Mock invoke_stream for streaming
     def mock_invoke_stream(messages, **kwargs):
-        from agno.models.metrics import Metrics
-
         yield ModelResponse(
             role="assistant",
             content="Streaming...",

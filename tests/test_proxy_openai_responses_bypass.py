@@ -14,6 +14,41 @@ from headroom.proxy.loopback_guard import require_loopback  # noqa: E402
 from headroom.proxy.server import ProxyConfig, create_app  # noqa: E402
 
 
+def test_responses_preserves_codex_tools_but_compacts_path_stamped_clients() -> None:
+    app = create_app(
+        ProxyConfig(
+            optimize=True,
+            cache_enabled=False,
+            rate_limit_enabled=False,
+            cost_tracking_enabled=False,
+            log_requests=False,
+        )
+    )
+    app.dependency_overrides[require_loopback] = lambda: None
+    tools = [{"type": "function", "name": "check", "description": "Run  checks.\nSee logs."}]
+    payload = {"model": "gpt-5.4", "input": "hello", "tools": tools}
+    forwarded = []
+
+    async def capture(method, url, headers, body, **kwargs):
+        forwarded.append(body["tools"])
+        return httpx.Response(200, json={"id": "resp_1", "output": [], "usage": {}})
+
+    with TestClient(app) as client:
+        client.app.state.proxy._retry_request = capture
+        for headers in (
+            {"originator": "codex_exec"},
+            {"x-client": "codex"},
+            {"user-agent": "codex-cli/1.0"},
+            {"user-agent": "pi", "chatgpt-account-id": "test-account"},
+            {"user-agent": "OpenAI/Python"},
+        ):
+            response = client.post("/v1/responses", headers=headers, json=payload)
+            assert response.status_code == 200
+
+    assert forwarded[:4] == [tools] * 4
+    assert forwarded[4][0]["description"] == "Run checks. See logs."
+
+
 class _MemoryHandler:
     def __init__(self) -> None:
         self.search_calls = 0

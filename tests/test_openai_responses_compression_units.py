@@ -459,6 +459,7 @@ def test_openai_responses_payload_routes_through_content_router_without_rust(
 
     payload = {
         "model": "gpt-5",
+        "tools": [{"type": "function", "name": "check", "description": "Run  checks.\nSee logs."}],
         "input": [
             {
                 "type": "local_shell_call_output",
@@ -468,16 +469,20 @@ def test_openai_responses_payload_routes_through_content_router_without_rust(
         ],
     }
 
-    new_payload, modified, saved, transforms, reason, _, _, _ = (
+    new_payload, modified, saved, transforms, reason, _, _, attempted = (
         handler._compress_openai_responses_payload(
             payload,
             model="gpt-5",
             request_id="req_router",
+            preserve_tool_schemas=True,
         )
     )
 
     assert modified is True
-    assert saved > 0
+    assert attempted == 180
+    assert saved == attempted - 2
+    assert new_payload["tools"] == payload["tools"]
+    assert "openai:responses:tool_schema_compaction" not in transforms
     assert reason is None
     assert new_payload["input"][0]["output"] == "compressed fallback"
     assert any(t.startswith("router:openai:responses:") for t in transforms)

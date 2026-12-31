@@ -33,17 +33,22 @@ except ImportError:
     litellm = None  # type: ignore[assignment]
     LITELLM_AVAILABLE = False
 
-# Aliases for models removed from LiteLLM's cost database (retired/renamed).
-# Maps old model name -> current LiteLLM key that has equivalent pricing.
-_MODEL_ALIASES: dict[str, str] = {
-    # Claude 3.5 Sonnet retired Feb 2026, pricing same as claude-sonnet-4-20250514
-    "claude-3-5-sonnet-20241022": "claude-sonnet-4-20250514",
-    "claude-3-5-sonnet-20240620": "claude-sonnet-4-20250514",
-    # Claude 3 Sonnet retired
-    "claude-3-sonnet-20240229": "claude-3-haiku-20240307",
+# Retired Sonnet models share the same input and output rates. Older LiteLLM
+# catalogs still have Sonnet 4, newer ones only have its successor.
+_SONNET_ALIASES = {
+    "claude-3-5-sonnet-20241022": ("claude-sonnet-4-20250514", "claude-sonnet-4-5-20250929"),
+    "claude-3-5-sonnet-20240620": ("claude-sonnet-4-20250514", "claude-sonnet-4-5-20250929"),
+    "claude-sonnet-4-20250514": ("claude-sonnet-4-5-20250929",),
 }
 
 _resolved_model_cache: dict[str, str] = {}
+
+
+def _sonnet_price_key(model: str, cost_data: dict[str, Any]) -> str | None:
+    for key in (model, f"anthropic/{model}", *_SONNET_ALIASES[model]):
+        if key in cost_data:
+            return key
+    return None
 
 
 def resolve_litellm_model(model: str) -> str:
@@ -62,6 +67,11 @@ def _resolve_litellm_model_uncached(model: str) -> str:
     """Uncached resolution — called once per unique model name."""
     if not LITELLM_AVAILABLE:
         return model
+    # A missing key can return zero without raising in cost_per_token.
+    if model in _SONNET_ALIASES:
+        alias = _sonnet_price_key(model, litellm.model_cost)
+        if alias:
+            return alias
     # Try as-is first
     try:
         litellm.cost_per_token(model=model, prompt_tokens=1, completion_tokens=0)
@@ -141,10 +151,12 @@ def get_model_pricing(model: str) -> LiteLLMModelPricing | None:
                 break
 
     # Try retired/renamed model aliases (LiteLLM removes old model keys over time)
-    if info is None:
-        alias = _MODEL_ALIASES.get(model)
+    if info is None and model in _SONNET_ALIASES:
+        alias = _sonnet_price_key(model, cost_data)
         if alias:
-            info = cost_data.get(alias)
+            info = cost_data[alias]
+    if info is None and model == "claude-3-sonnet-20240229":
+        info = cost_data.get("claude-3-haiku-20240307")
 
     if info is None:
         return None

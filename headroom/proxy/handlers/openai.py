@@ -303,6 +303,24 @@ def _compact_openai_tool_schema_value(
     return compacted
 
 
+def _preserve_codex_tool_schemas(
+    headers: dict[str, str], *, client: str | None, stamped: bool
+) -> bool:
+    """Keep the shared Codex prompt prefix identical across direct and proxied sessions.
+
+    The proxy also stamps generic Responses clients as Codex for timeout handling.
+    Only trust that classification when it came from the caller. Newer Codex
+    clients can identify themselves via originator or a UA outside CLIENT_UA_MAP.
+    """
+    if client is not None and not stamped:
+        return client == "codex"
+    originator = headers.get("originator", "").strip().lower()
+    user_agent = headers.get("user-agent", "").lower()
+    # As in classify_client, a corporate wrapper can prepend its own user agent.
+    markers = ("codex_exec/", "codex-tui/", "codex desktop/", "codex_vscode/")
+    return originator.startswith("codex") or any(marker in user_agent for marker in markers)
+
+
 def _compact_openai_responses_tools(
     payload: dict[str, Any],
 ) -> tuple[dict[str, Any], bool, int, int]:
@@ -1172,6 +1190,7 @@ class OpenAIHandlerMixin:
         model: str,
         request_id: str,
         timing: dict[str, float] | None = None,
+        preserve_tool_schemas: bool = False,
     ) -> tuple[dict[str, Any], bool, int, list[str], str | None, int, int, int]:
         """Compress an OpenAI Responses payload through the shared router.
 
@@ -1224,11 +1243,13 @@ class OpenAIHandlerMixin:
         transforms: list[str] = []
         reason: str | None = None
 
-        tool_compaction_started = time.perf_counter()
-        compacted_payload, tools_modified, tools_before_bytes, tools_after_bytes = (
-            _compact_openai_responses_tools(working)
-        )
-        _add_timing("compression_tool_schema_compaction", tool_compaction_started)
+        tools_modified = False
+        if not preserve_tool_schemas:
+            tool_compaction_started = time.perf_counter()
+            compacted_payload, tools_modified, tools_before_bytes, tools_after_bytes = (
+                _compact_openai_responses_tools(working)
+            )
+            _add_timing("compression_tool_schema_compaction", tool_compaction_started)
         if tools_modified:
             working = compacted_payload
             modified = True
@@ -1392,16 +1413,22 @@ class OpenAIHandlerMixin:
         *,
         model: str,
         request_id: str,
+        preserve_tool_schemas: bool = False,
     ) -> tuple[dict[str, Any], bool, int, list[str], str | None, int, int, int, dict[str, float]]:
         timing: dict[str, float] = {}
 
         def _compress():  # noqa: ANN202
+            # Keep the original call signature for adapters without schema policy.
+            options: dict[str, Any] = {}
+            if preserve_tool_schemas and "tools" in payload:
+                options["preserve_tool_schemas"] = True
             try:
                 return self._compress_openai_responses_payload(
                     payload,
                     model=model,
                     request_id=request_id,
                     timing=timing,
+                    **options,
                 )
             except TypeError as exc:
                 if "unexpected keyword argument 'timing'" not in str(exc):
@@ -1410,6 +1437,7 @@ class OpenAIHandlerMixin:
                     payload,
                     model=model,
                     request_id=request_id,
+                    **options,
                 )
 
         result = await self._run_compression_in_executor(
@@ -2796,6 +2824,9 @@ class OpenAIHandlerMixin:
         headers.pop("accept-encoding", None)
         tags = extract_tags(headers)
         client = classify_client(headers)
+        preserve_tool_schemas = _preserve_codex_tool_schemas(
+            headers, client=client, stamped=getattr(request.state, "codex_client_stamped", False)
+        )
         # PR-A5 (P5-49): strip internal x-headroom-* from upstream-bound
         # headers AFTER `_extract_tags` reads them. Memory user-id reads
         # `request.headers` below.
@@ -3103,6 +3134,7 @@ class OpenAIHandlerMixin:
                     body,
                     model=model,
                     request_id=request_id,
+                    preserve_tool_schemas=preserve_tool_schemas,
                 )
                 attempted_input_tokens = int(_attempted_tokens)
                 if _modified:
@@ -3510,11 +3542,15 @@ class OpenAIHandlerMixin:
         # WS sessions bypass the HTTP middleware that stamps X-Client: codex on
         # the Responses endpoint, so apply the same path-based stamp here before
         # classify_client runs (parallels server.py / should_stamp_codex_client).
-        if should_stamp_codex_client(_ws_path, ws_headers):
+        codex_client_stamped = should_stamp_codex_client(_ws_path, ws_headers)
+        if codex_client_stamped:
             ws_headers["x-client"] = "codex"
         # Identify the WS harness before downstream auth/header rewrites.
         # Captured in closure so per-turn RequestOutcome can stamp it.
         client = classify_client(ws_headers)
+        preserve_tool_schemas = _preserve_codex_tool_schemas(
+            ws_headers, client=client, stamped=codex_client_stamped
+        )
         # WS sessions bypass the HTTP middleware, so bind the project here;
         # per-turn outcome emission inside this task inherits the context.
         set_current_project(classify_project(ws_headers))
@@ -4332,6 +4368,7 @@ class OpenAIHandlerMixin:
                                 _inner,
                                 model=_model,
                                 request_id=request_id,
+                                preserve_tool_schemas=preserve_tool_schemas,
                             )
                             for _timing_name, _timing_ms in _ws_compression_timing.items():
                                 _record_ws_compression_timing(_timing_name, _timing_ms)
@@ -4616,6 +4653,7 @@ class OpenAIHandlerMixin:
                                     inner_payload,
                                     model=model_for_frame,
                                     request_id=request_id,
+                                    preserve_tool_schemas=preserve_tool_schemas,
                                 )
                                 for (
                                     _timing_name,
