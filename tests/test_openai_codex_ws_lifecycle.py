@@ -291,6 +291,38 @@ def _first_frame() -> str:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("headers", "preserve"),
+    [
+        ({"originator": "Codex Desktop"}, True),
+        ({"user-agent": "codex-tui/1.0"}, True),
+        ({"x-client": "codex"}, True),
+        ({"user-agent": "OpenAI/Python"}, False),
+    ],
+)
+async def test_ws_tool_prefix_on_first_and_followup_frames(headers, preserve):
+    upstream = _FakeUpstream([], hold_after_events=True)
+    tools = [{"type": "function", "name": "check", "description": "Run  checks.\nSee logs."}]
+    payload = {"model": "gpt-5.4", "input": "hi", "tools": tools}
+    client_ws = _FakeWebSocket(
+        frames=[
+            json.dumps({"type": "response.create", "response": payload}),
+            json.dumps({"type": "response.create", **payload}),
+        ]
+    )
+    client_ws.headers.update(headers)
+    handler = _DummyOpenAIHandler()
+    handler.config.optimize = True
+
+    with patch.dict(sys.modules, {"websockets": _make_fake_websockets_module(upstream)}):
+        await handler.handle_openai_responses_ws(client_ws)
+
+    first, second = map(json.loads, upstream.sent)
+    expected = tools if preserve else [{**tools[0], "description": "Run checks. See logs."}]
+    assert first["response"]["tools"] == second["tools"] == expected
+
+
+@pytest.mark.asyncio
 async def test_ws_first_frame_compression_uses_bounded_executor():
     """Codex WS compression must not run synchronously on the event loop."""
     upstream_events = [
