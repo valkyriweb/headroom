@@ -478,10 +478,6 @@ def prepare_local_openclaw_plugin(base_env: dict[str, str], tmp_dir: Path) -> Pa
     shutil.copytree(SDK_DIR, sdk_dir)
     shutil.copytree(PLUGIN_DIR, plugin_dir)
 
-    plugin_lock = plugin_dir / "package-lock.json"
-    if plugin_lock.exists():
-        plugin_lock.unlink()
-
     run(["npm", "install"], env=base_env, cwd=sdk_dir, timeout=600)
     run(["npm", "run", "build"], env=base_env, cwd=sdk_dir, timeout=600)
     pack_result = run(["npm", "pack"], env=base_env, cwd=sdk_dir, timeout=600)
@@ -491,6 +487,7 @@ def prepare_local_openclaw_plugin(base_env: dict[str, str], tmp_dir: Path) -> Pa
 
     package_json_path = plugin_dir / "package.json"
     package_json = json.loads(package_json_path.read_text(encoding="utf-8"))
+    # npm install updates the SDK entry while keeping the plugin's locked build tools.
     package_json["dependencies"]["headroom-ai"] = f"file:{tarball_path.as_posix()}"
     package_json_path.write_text(f"{json.dumps(package_json, indent=2)}\n", encoding="utf-8")
 

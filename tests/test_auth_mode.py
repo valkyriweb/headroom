@@ -64,9 +64,7 @@ def test_chatgpt_account_header_classified_subscription() -> None:
 
 def test_chatgpt_account_jwt_claim_classified_subscription() -> None:
     """Codex subscription JWT claim is enough when the explicit account header is absent."""
-    jwt = _jwt_with_payload(
-        {"https://api.openai.com/auth": {"chatgpt_account_id": "acct_test"}}
-    )
+    jwt = _jwt_with_payload({"https://api.openai.com/auth": {"chatgpt_account_id": "acct_test"}})
     headers = {"authorization": f"Bearer {jwt}", "user-agent": "pi (darwin 25.0.0; arm64)"}
     assert classify_auth_mode(headers) is AuthMode.SUBSCRIPTION
     assert classify_client(headers) == "codex"
